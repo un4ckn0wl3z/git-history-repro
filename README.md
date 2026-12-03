@@ -68,4 +68,16 @@ The password is still here: [config/.env at the old SHA](https://github.com/un4c
 
 > Each demo run leaves commits with a **fake** password in this repo on purpose. Only GitHub Support can remove them.
 
+## Dangling Commit Finder (web tool)
+
+A static page in [`pages/`](pages/index.html): paste a repo, pick a branch, and it lists every commit GitHub
+still serves — including the dangling ones a history rewrite left behind — and lets you search them for secrets
+(e.g. `password`), showing the matching diff line. It runs entirely in your browser against the public GitHub API.
+
+**Enable it once** (I can't flip this setting from a script): repo **Settings → Pages → Build and deployment →
+Source → GitHub Actions**. Then the [`pages` workflow](.github/workflows/pages.yml) deploys it to
+`https://un4ckn0wl3z.github.io/git-history-repro/` on every push to `pages/` (or run it by hand from the Actions tab).
+
+> Only scan repositories you own or are authorized to test.
+
 More: what each script does, all old commit links, and why it happens → [docs/details.md](docs/details.md)
