@@ -42,7 +42,14 @@ q() {
   printf '%s' "${out% }"
 }
 show() { printf '   \033[1;34m$ %s\033[0m\n' "$*"; }
-run()  { show "$(q "$@")"; "$@" 2>&1 | sed 's/^/     /'; return "${PIPESTATUS[0]}"; }
+# indent a command's output; progress lines redrawn with \r (filter-repo's "Parsed N commits")
+# are split onto their own lines and only the last one is kept
+out()  {
+  sed -E 's/^\r+//; s/\r+/\n/g' | sed -E 's/^(Parsed [0-9]+ commits)(.+)$/\1\n\2/' |
+    awk '/^Parsed [0-9]+ commits$/ { p = $0; next } p { print p; p = "" } { print } END { if (p) print p }' |
+    sed 's/^/     /'
+}
+run()  { show "$(q "$@")"; "$@" 2>&1 | out; return "${PIPESTATUS[0]}"; }
 # put '>'|'>>' <file>, content on stdin: write the file and show it as the heredoc you would type
 put() {
   local op="$1" f="$2" content
@@ -59,7 +66,7 @@ AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
 gitgh() {
   if [ "$PRIVATE" = false ]; then run git "$@"; return; fi
   show "git -c http.extraHeader='Authorization: Basic ***' $(q "$@")"
-  git -c http.extraHeader="Authorization: Basic $AUTH" "$@" 2>&1 | sed 's/^/     /'
+  git -c http.extraHeader="Authorization: Basic $AUTH" "$@" 2>&1 | out
   return "${PIPESTATUS[0]}"
 }
 
