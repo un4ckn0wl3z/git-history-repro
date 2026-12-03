@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dangling Commit Finder</title>
+<meta name="description" content="Show every commit a GitHub repo still serves, including dangling ones left behind by a history rewrite, and search them for secrets.">
+<style>
+  :root{
+    --bg:#f6f8fa; --panel:#ffffff; --border:#d0d7de; --text:#1f2328; --muted:#636c76;
+    --accent:#0969da; --danger:#cf222e; --danger-bg:#ffebe9; --ok:#1a7f37; --ok-bg:#dafbe1;
+    --chip:#eaeef2; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; --mark:#fff8c5;
+  }
+  :root:not([data-theme="light"]){ @media (prefers-color-scheme: dark){
+    --bg:#0d1117; --panel:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e;
+    --accent:#4493f8; --danger:#f85149; --danger-bg:#311b1f; --ok:#3fb950; --ok-bg:#12261a;
+    --chip:#21262d; --mark:#5c4b00;
+  }}
+  :root[data-theme="dark"]{
+    --bg:#0d1117; --panel:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e;
+    --accent:#4493f8; --danger:#f85149; --danger-bg:#311b1f; --ok:#3fb950; --ok-bg:#12261a;
+    --chip:#21262d; --mark:#5c4b00;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1100px;margin:0 auto;padding:24px 16px 80px}
+  header h1{font-size:22px;margin:0 0 4px}
+  header p{color:var(--muted);margin:0 0 20px}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:16px}
+  label{display:block;font-weight:600;font-size:13px;margin:0 0 4px}
+  input,select,button{font:inherit;color:var(--text)}
+  input[type=text],input[type=password],select{
+    width:100%;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:6px}
+  .row{display:flex;gap:12px;flex-wrap:wrap}
+  .row>div{flex:1;min-width:200px}
+  button{cursor:pointer;background:var(--accent);color:#fff;border:1px solid transparent;border-radius:6px;padding:8px 14px;font-weight:600}
+  button.secondary{background:transparent;color:var(--accent);border-color:var(--border)}
+  button:disabled{opacity:.5;cursor:default}
+  .hint{color:var(--muted);font-size:12px;margin-top:6px}
+  details.adv{margin-top:12px}
+  details.adv summary{cursor:pointer;color:var(--muted);font-size:13px}
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+  .toolbar input[type=text]{flex:1;min-width:220px}
+  .stat{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--muted)}
+  .badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;white-space:nowrap}
+  .badge.dangling{background:var(--danger-bg);color:var(--danger)}
+  .badge.onbranch{background:var(--ok-bg);color:var(--ok)}
+  .badge.hit{background:var(--mark);color:#1f2328}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{color:var(--muted);font-weight:600;position:sticky;top:0;background:var(--panel)}
+  td.sha{font-family:var(--mono);white-space:nowrap}
+  td.msg{max-width:460px}
+  .files{color:var(--muted);font-size:12px;margin-top:3px;font-family:var(--mono);word-break:break-all}
+  mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:2px}
+  .snip{display:block;font-family:var(--mono);font-size:12px;color:var(--muted);white-space:pre-wrap;word-break:break-all;margin-top:4px;padding-left:8px;border-left:2px solid var(--border)}
+  #log{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:pre-wrap;max-height:140px;overflow:auto;margin-top:8px}
+  .err{color:var(--danger)}
+  .warn{background:var(--danger-bg);border:1px solid var(--danger);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:16px}
+  .pill{font-size:11px;background:var(--chip);border-radius:999px;padding:2px 8px;color:var(--muted)}
+  footer{color:var(--muted);font-size:12px;margin-top:24px;text-align:center}
+  .theme{position:absolute;top:16px;right:16px}
+  .theme button{background:transparent;border:1px solid var(--border);color:var(--muted);padding:4px 10px;font-size:12px}
+</style>
+</head>
+<body>
+<div class="theme"><button id="themeBtn" type="button">◑ theme</button></div>
+<div class="wrap">
+<header>
+  <h1>Dangling Commit Finder</h1>
+  <p>Shows every commit GitHub still serves for a repo — including the ones a history rewrite
+     (<code>git filter-repo</code>, rebase, force&nbsp;push) left behind — and lets you search them for secrets.</p>
+</header>
+
+<div class="warn">
+  <strong>Use only on repositories you own or are authorized to test.</strong>
+  This is an awareness tool: it demonstrates that rewriting history does not remove old commits.
+  It calls the public GitHub API from your browser; nothing is sent anywhere else.
+  If you paste a token it stays in this tab's memory only — it is never stored or transmitted except to <code>api.github.com</code>.
+</div>
+
+<div class="panel">
+  <div class="row">
+    <div>
+      <label for="repo">Repository</label>
+      <input id="repo" type="text" placeholder="owner/repo or https://github.com/owner/repo" autocomplete="off">
+    </div>
+    <div style="flex:0 0 auto;display:flex;align-items:flex-end">
+      <button id="loadBtn" type="button">Load branches</button>
+    </div>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <div>
+      <label for="branch">Branch</label>
+      <select id="branch" disabled><option>— load branches first —</option></select>
+    </div>
+    <div style="flex:0 0 auto;display:flex;align-items:flex-end">
+      <button id="scanBtn" type="button" disabled>Scan branch</button>
+    </div>
+  </div>
+  <details class="adv">
+    <summary>Advanced (token, limits)</summary>
+    <div class="row" style="margin-top:10px">
+      <div>
+        <label for="token">GitHub token (optional)</label>
+        <input id="token" type="password" placeholder="raises rate limit 60 → 5000 req/hr" autocomplete="off">
+        <div class="hint">Memory only. A read-only token (public_repo / contents:read) is enough. Needed for private repos.</div>
+      </div>
+      <div>
+        <label for="maxReach">Max commits to list on the branch</label>
+        <input id="maxReach" type="text" value="300" autocomplete="off">
+        <div class="hint">Older history is used only to know where dangling chains rejoin the branch.</div>
+      </div>
+    </div>
+  </details>
+  <div id="log"></div>
+</div>
+
+<div class="panel" id="results" style="display:none">
+  <div class="toolbar">
+    <input id="search" type="text" placeholder="search message, filename, or diff — e.g. password, .env, AWS_SECRET">
+    <label class="stat"><input type="checkbox" id="onlyDangling"> only dangling</label>
+    <button id="deepBtn" class="secondary" type="button" title="Fetch the diff of on-branch commits too, so search covers their contents">Deep search (fetch diffs)</button>
+    <span class="stat" id="counts"></span>
+  </div>
+  <div style="overflow:auto;max-height:70vh">
+    <table>
+      <thead><tr><th>SHA</th><th>State</th><th>Date</th><th>Author</th><th>Message / files / matches</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+
+<footer>
+  Static page, runs entirely in your browser. Part of
+  <a id="repoLink" href="#">git-history-repro</a>.
+</footer>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const logEl = $('#log');
+let REPO = null, TOKEN = '', COMMITS = [], REACH = new Set();
+
+// ---- theme -------------------------------------------------------------
+$('#themeBtn').onclick = () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'dark' ? 'light' : cur === 'light' ? 'dark' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('theme', next); } catch(e){}
+};
+try { const t = localStorage.getItem('theme'); if (t) document.documentElement.setAttribute('data-theme', t); } catch(e){}
+
+// ---- logging -----------------------------------------------------------
+function log(msg, cls){ const d=document.createElement('div'); if(cls)d.className=cls; d.textContent=msg; logEl.appendChild(d); logEl.scrollTop=logEl.scrollHeight; }
+function clearLog(){ logEl.textContent=''; }
+
+// ---- GitHub API --------------------------------------------------------
+let rl = '';
+async function gh(path){
+  const headers = {'Accept':'application/vnd.github+json'};
+  if (TOKEN) headers['Authorization'] = 'Bearer ' + TOKEN;
+  const res = await fetch('https://api.github.com' + path, {headers});
+  const lim = res.headers.get('x-ratelimit-remaining');
+  if (lim !== null) rl = lim;
+  if (res.status === 403 && lim === '0'){
+    const reset = new Date(+res.headers.get('x-ratelimit-reset')*1000);
+    throw new Error('Rate limit reached. Resets at ' + reset.toLocaleTimeString() + '. Add a token under Advanced.');
+  }
+  if (res.status === 404) throw new Error('404 Not Found: ' + path + ' (private repo needs a token, or the repo/branch does not exist)');
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' for ' + path);
+  return res.json();
+}
+function parseRepo(v){
+  v = v.trim().replace(/^https?:\/\/github\.com\//i,'').replace(/\.git$/,'').replace(/\/+$/,'');
+  const m = v.match(/^([^\/]+)\/([^\/]+)/);
+  return m ? {owner:m[1], repo:m[2]} : null;
+}
+
+// ---- load branches -----------------------------------------------------
+$('#loadBtn').onclick = async () => {
+  clearLog();
+  TOKEN = $('#token').value.trim();
+  REPO = parseRepo($('#repo').value);
+  if (!REPO){ log('Enter a repository as owner/repo.', 'err'); return; }
+  $('#loadBtn').disabled = true;
+  try {
+    log('Loading branches for ' + REPO.owner + '/' + REPO.repo + ' …');
+    const branches = [];
+    for (let p=1; p<=10; p++){
+      const page = await gh(`/repos/${REPO.owner}/${REPO.repo}/branches?per_page=100&page=${p}`);
+      branches.push(...page.map(b=>b.name));
+      if (page.length < 100) break;
+    }
+    const sel = $('#branch');
+    sel.innerHTML = '';
+    branches.forEach(n=>{ const o=document.createElement('option'); o.value=o.textContent=n; sel.appendChild(o); });
+    const def = branches.find(b=>/main|master/.test(b)) || branches[0];
+    if (def) sel.value = def;
+    sel.disabled = false; $('#scanBtn').disabled = false;
+    log('Found ' + branches.length + ' branch(es). Pick one and Scan. (rate limit left: ' + rl + ')');
+  } catch(e){ log(e.message, 'err'); }
+  $('#loadBtn').disabled = false;
+};
+
+// ---- scan --------------------------------------------------------------
+$('#scanBtn').onclick = async () => {
+  clearLog();
+  const branch = $('#branch').value;
+  const maxReach = Math.max(1, parseInt($('#maxReach').value) || 300);
+  $('#scanBtn').disabled = true; $('#loadBtn').disabled = true;
+  COMMITS = []; REACH = new Set();
+  const bySha = new Map();
+
+  try {
+    // 1) reachable commits currently on the branch
+    log('Listing commits on "' + branch + '" …');
+    let count = 0;
+    for (let p=1; count<maxReach; p++){
+      const page = await gh(`/repos/${REPO.owner}/${REPO.repo}/commits?sha=${encodeURIComponent(branch)}&per_page=100&page=${p}`);
+      if (!page.length) break;
+      for (const c of page){
+        REACH.add(c.sha);
+        if (!bySha.has(c.sha)){
+          bySha.set(c.sha, {sha:c.sha, state:'on-branch',
+            date:c.commit.author.date, author:(c.commit.author.name||''),
+            msg:c.commit.message, files:null, patch:null});
+        }
+        count++;
+      }
+      if (page.length < 100) break;
+    }
+    log('  ' + REACH.size + ' commit(s) on the branch.');
+
+    // 2) dangling tips: force-push "before" SHAs and deleted-branch tips, from the Activity API
+    log('Reading repository activity for rewritten / deleted history …');
+    const tips = new Set();
+    try {
+      for (let p=1; p<=3; p++){
+        const acts = await gh(`/repos/${REPO.owner}/${REPO.repo}/activity?per_page=100&page=${p}`);
+        if (!acts.length) break;
+        for (const a of acts){
+          if (!a.ref || a.ref === 'refs/heads/'+branch || a.ref.endsWith('/'+branch)){
+            if ((a.activity_type==='force_push' || a.activity_type==='branch_deletion') && a.before && !/^0+$/.test(a.before))
+              tips.add(a.before);
+            if (a.activity_type==='branch_deletion' && a.after && !/^0+$/.test(a.after)) tips.add(a.after);
+          }
+        }
+        if (acts.length < 100) break;
+      }
+    } catch(e){ log('  activity API: ' + e.message + ' (need push access or a token for this part)', 'err'); }
+
+    // also the public events API (shorter window, no auth needed)
+    try {
+      const evs = await gh(`/repos/${REPO.owner}/${REPO.repo}/events?per_page=100`);
+      for (const e of evs){
+        if (e.type==='PushEvent' && e.payload && e.payload.ref && (e.payload.ref.endsWith('/'+branch))){
+          if (e.payload.before && !/^0+$/.test(e.payload.before)) tips.add(e.payload.before);
+        }
+      }
+    } catch(e){}
+
+    const danglingTips = [...tips].filter(s=>!REACH.has(s));
+    log('  ' + danglingTips.length + ' dangling tip(s) to walk.');
+
+    // 3) walk each dangling tip's parents until it rejoins the branch
+    let walked = 0;
+    for (const tip of danglingTips){
+      let sha = tip, depth = 0;
+      while (sha && !REACH.has(sha) && !bySha.has(sha) && depth < 200){
+        let c;
+        try { c = await gh(`/repos/${REPO.owner}/${REPO.repo}/commits/${sha}`); }
+        catch(e){ log('  stop at ' + sha.slice(0,7) + ': ' + e.message); break; }
+        bySha.set(sha, {sha, state:'dangling',
+          date:c.commit.author.date, author:(c.commit.author.name||''),
+          msg:c.commit.message,
+          files:(c.files||[]).map(f=>f.filename),
+          patch:(c.files||[]).map(f=>(f.filename+'\n'+(f.patch||''))).join('\n')});
+        walked++;
+        if (walked % 5 === 0) log('  walked ' + walked + ' dangling commit(s)… (rate limit left: ' + rl + ')');
+        sha = c.parents && c.parents.length ? c.parents[0].sha : null;
+        depth++;
+      }
+    }
+
+    COMMITS = [...bySha.values()].sort((a,b)=> (b.date||'').localeCompare(a.date||''));
+    const nd = COMMITS.filter(c=>c.state==='dangling').length;
+    log('Done. ' + COMMITS.length + ' commit(s) total, ' + nd + ' dangling. (rate limit left: ' + rl + ')');
+    if (nd === 0) log('No dangling commits found via the API. The Activity API only covers recent events and needs push access on private repos; dangling commits can still exist and be reachable by SHA.');
+    render();
+    $('#results').style.display = '';
+  } catch(e){ log(e.message, 'err'); }
+  $('#scanBtn').disabled = false; $('#loadBtn').disabled = false;
+};
+
+// ---- deep search: fetch diffs for on-branch commits too ----------------
+$('#deepBtn').onclick = async () => {
+  const todo = COMMITS.filter(c=>c.patch===null);
+  if (!todo.length){ log('All commits already have their diffs.'); return; }
+  $('#deepBtn').disabled = true;
+  log('Fetching diffs for ' + todo.length + ' on-branch commit(s)…');
+  let n=0;
+  for (const c of todo){
+    try {
+      const full = await gh(`/repos/${REPO.owner}/${REPO.repo}/commits/${c.sha}`);
+      c.files = (full.files||[]).map(f=>f.filename);
+      c.patch = (full.files||[]).map(f=>(f.filename+'\n'+(f.patch||''))).join('\n');
+    } catch(e){ c.patch=''; }
+    if (++n % 10 === 0){ log('  ' + n + '/' + todo.length + ' (rate limit left: ' + rl + ')'); render(); }
+  }
+  log('Deep search ready.'); render();
+  $('#deepBtn').disabled = false;
+};
+
+// ---- render ------------------------------------------------------------
+function esc(s){ return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function hl(text, q){
+  if(!q) return esc(text);
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  if(i<0) return esc(text);
+  return esc(text.slice(0,i))+'<mark>'+esc(text.slice(i,i+q.length))+'</mark>'+esc(text.slice(i+q.length));
+}
+function snippet(patch, q){
+  const i = patch.toLowerCase().indexOf(q.toLowerCase());
+  if(i<0) return '';
+  const start = Math.max(0, i-40), end = Math.min(patch.length, i+q.length+40);
+  const seg = (start>0?'…':'') + patch.slice(start,end) + (end<patch.length?'…':'');
+  return '<span class="snip">'+hl(seg,q)+'</span>';
+}
+function render(){
+  const q = $('#search').value.trim();
+  const onlyD = $('#onlyDangling').checked;
+  const web = REPO ? `https://github.com/${REPO.owner}/${REPO.repo}` : '#';
+  const rows = $('#rows'); rows.innerHTML='';
+  let shown=0, hits=0;
+  for (const c of COMMITS){
+    if (onlyD && c.state!=='dangling') continue;
+    let matched = true, where='';
+    if (q){
+      const inMsg = c.msg.toLowerCase().includes(q.toLowerCase());
+      const inFile = (c.files||[]).some(f=>f.toLowerCase().includes(q.toLowerCase()));
+      const inPatch = c.patch && c.patch.toLowerCase().includes(q.toLowerCase());
+      matched = inMsg||inFile||inPatch;
+      if(matched){ hits++; where = inPatch?'diff':inFile?'file':'message'; }
+    }
+    if (!matched) continue;
+    shown++;
+    const first = c.msg.split('\n')[0];
+    const filesHtml = c.files && c.files.length ? `<div class="files">${c.files.map(f=>hl(f,q)).join('  ')}</div>` : (c.state==='on-branch' && c.patch===null ? '<div class="files">files not loaded — use Deep search</div>' : '');
+    const snipHtml = (q && c.patch && c.patch.toLowerCase().includes(q.toLowerCase())) ? snippet(c.patch,q) : '';
+    const badge = c.state==='dangling'
+      ? '<span class="badge dangling">dangling</span>'
+      : '<span class="badge onbranch">on branch</span>';
+    const hitBadge = (q && where) ? ` <span class="badge hit">${where}</span>` : '';
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td class="sha"><a href="${web}/commit/${c.sha}" target="_blank" rel="noopener">${c.sha.slice(0,7)}</a></td>`+
+      `<td>${badge}${hitBadge}</td>`+
+      `<td>${(c.date||'').slice(0,10)}</td>`+
+      `<td>${esc(c.author)}</td>`+
+      `<td class="msg">${hl(first,q)}${filesHtml}${snipHtml}</td>`;
+    rows.appendChild(tr);
+  }
+  const nd = COMMITS.filter(c=>c.state==='dangling').length;
+  $('#counts').textContent = `${shown} shown · ${COMMITS.length} total · ${nd} dangling` + (q?` · ${hits} match "${q}"`:'');
+}
+$('#search').addEventListener('input', render);
+$('#onlyDangling').addEventListener('change', render);
+
+// prefill from ?repo=&branch=
+const qs = new URLSearchParams(location.search);
+if (qs.get('repo')) $('#repo').value = qs.get('repo');
+const slug = location.hostname.endsWith('github.io') ? location.hostname.split('.')[0] + '/' + location.pathname.split('/').filter(Boolean)[0] : 'un4ckn0wl3z/git-history-repro';
+$('#repoLink').href = 'https://github.com/un4ckn0wl3z/git-history-repro';
+if (!$('#repo').value) $('#repo').value = 'un4ckn0wl3z/git-history-repro';
+</script>
+</body>
+</html>
