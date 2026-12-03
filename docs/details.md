@@ -135,23 +135,35 @@ the script prints `UNEXPECTED` and exits with status 1.
 | 4 | Run `git gc` and `git gc --prune=now` on the server. | **Still there after both**, because the server's reflog still references it (and plain `gc` also has a 2-week grace period). |
 | 5 | Run `git reflog expire --expire=now --all && git gc --prune=now` on the server. | Gone from the server and can no longer be fetched by SHA, **but still present in Bob's clone and in Alice's local repo**. |
 
+Every command is printed as `$ command` before it runs, followed by its real output.
+Long values are shown as the shell variables that hold them (`"$SERVER"`, `"$SECRET_COMMIT"`, `"$SECRET_BLOB"`),
+so you can copy the commands and replay the whole session by hand, in order, starting with the **Setup** lines.
+
 Sample output (excerpt):
 
 ```
 == 2. Method 2: git filter-repo removes secret.txt from every commit, then force push ==
-   commits in main that still contain secret.txt: 0
+   ...
+   # no commit in main touches secret.txt any more (no output):
+   $ git -C server.git log --oneline main -- secret.txt
 
+   $ git -C server.git cat-file -e "$SECRET_COMMIT" && echo present || echo gone
+     present
    [PRESENT] original secret commit on the server
-   [PRESENT] secret.txt blob on the server
-   refs/pull/1/head still points at: e45c3fb  (= the secret commit)
 
 == 3. Can an outsider who never cloned fetch the secret commit? ==
-   [REFUSED] protocol v0: outsider could not fetch e45c3fb by SHA
-   [FETCHED] protocol v2: outsider fetched e45c3fb by SHA, got: AWS_SECRET=hunter2-DO-NOT-LEAK
+   ...
+   # old protocol v0: what you ask for must be an advertised ref
+   $ git init -q outsider
+   $ git -C outsider -c protocol.version=0 fetch -q "$SERVER" "$SECRET_COMMIT"
+     error: Server does not allow request for unadvertised object d627e5826d13582fceb840896cd1bd5c619fc47e
+   [REFUSED] protocol v0: the server refused it
 
-== 5. The only real removal: expire the reflog + gc --prune=now on the server ==
-   [GONE] secret.txt blob on the server
-   [PRESENT] but in Bob's clone (nobody can clean that up)
+   # protocol v2 (the default since Git 2.26)
+   $ git -C outsider -c protocol.version=2 fetch -q "$SERVER" "$SECRET_COMMIT"
+   $ git -C outsider show FETCH_HEAD:secret.txt
+     AWS_SECRET=hunter2-DO-NOT-LEAK
+   [FETCHED] protocol v2: an outsider fetched it
 ```
 
 SHAs change on every run, because commits include the current time.
@@ -182,9 +194,9 @@ List objects in Alice's repo that no ref points to:
 git -C alice fsck --unreachable --no-reflogs
 ```
 
-To inspect a particular step in detail, add an `exit` at that point in `repro.sh` and rerun it.
-Then inspect the server with `git -C work/server.git cat-file -p <sha>`, `git -C work/server.git for-each-ref`,
-or `git -C work/server.git reflog show main`.
+To inspect a particular step in detail, replay the printed commands by hand up to that step,
+then look around with `git -C server.git for-each-ref`, `git -C server.git reflog show main`
+or `git -C server.git cat-file -p "$SECRET_COMMIT"`.
 
 ## Takeaways
 
