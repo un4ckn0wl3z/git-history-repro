@@ -51,3 +51,5 @@ From [run 47077205121](https://github.com/un4ckn0wl3z/git-history-repro/actions/
 The password is still here: [config/.env at the old SHA](https://github.com/un4ckn0wl3z/git-history-repro/blob/9940c00ab134cadccf7265e6749b64adc8051189/config/.env)
 
 > Each demo run leaves commits with a **fake** password in this repo on purpose. Only GitHub Support can remove them.
+
+More: what each script does, all old commit links, and why it happens → [docs/details.md](docs/details.md)
