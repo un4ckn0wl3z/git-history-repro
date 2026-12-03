@@ -1,44 +1,47 @@
-# repro: ลบ commit / filter-repo แล้ว force push ข้อมูลไม่ได้หายจาก server
+# repro: deleting commits or running filter-repo and force pushing does not remove data from the server
 
-repro นี้พิสูจน์ว่าการแก้ history ฝั่งเราแล้ว force push ทำได้แค่ย้าย branch
-ส่วน commit และไฟล์ลับเดิมยังอยู่บน server ยังถูกดึงไปได้ และยังอยู่ใน clone ของคนอื่น
+This repro shows that rewriting history locally and force pushing only moves a branch.
+The original commit and the secret file are still on the server, can still be fetched, and still exist in other people's clones.
 
-ใช้ bare repo ในเครื่องแทน server จึงไม่ต้องมี network หรือบัญชี GitHub
-Git host ทุกเจ้า (GitHub, GitLab, Bitbucket, Gitea) ก็เก็บ repo บน disk เป็น bare repo แบบเดียวกันนี้
+It uses a local bare repo as the server, so no network access or GitHub account is needed.
+Every Git host (GitHub, GitLab, Bitbucket, Gitea) stores repositories on disk as bare repos just like this one.
 
-## สิ่งที่ต้องมี
+## Requirements
 
-- Git 2.26 ขึ้นไป (ทดสอบแล้วกับ 2.43)
+- Git 2.26 or newer (tested with 2.43)
 - [git-filter-repo](https://github.com/newren/git-filter-repo)
 
 ```bash
 pip install git-filter-repo
 ```
 
-(หรือ `brew install git-filter-repo` / `apt install git-filter-repo`)
+(or `brew install git-filter-repo` / `apt install git-filter-repo`)
 
-## วิธีรัน
+## Running it
 
 ```bash
 ./repro.sh
 ```
 
-สคริปต์สร้างทุกอย่างไว้ในโฟลเดอร์ `work/` (ลบทิ้งแล้วสร้างใหม่ทุกครั้งที่รัน) ไม่แตะ config ของ Git ในเครื่อง
-เพราะตั้ง `GIT_CONFIG_GLOBAL=/dev/null` ไว้ ถ้าจะให้สร้างไว้ที่อื่นก็ใส่ path ต่อท้ายได้ เช่น `./repro.sh /tmp/repro`
+The script builds everything in a `work/` directory, which is deleted and recreated on every run.
+It does not touch your Git configuration, because it sets `GIT_CONFIG_GLOBAL=/dev/null`.
+To build somewhere else, pass a path, e.g. `./repro.sh /tmp/repro`.
 
-## สคริปต์ทำอะไรบ้าง
+The script's output messages are in Thai; the steps and results are described in English below.
 
-| ขั้น | ทำอะไร | ผลที่ได้ |
+## What the script does
+
+| Step | Action | Result |
 |---|---|---|
-| 0 | สร้าง `server.git` (bare) ให้ alice commit `secret.txt` แล้ว push จากนั้นให้ bob clone ไป และสร้าง `refs/pull/1/head` ชี้ไปที่ commit ลับ เพื่อจำลอง PR | |
-| 1 | alice ตัด commit ลับออกด้วย `rebase --onto` แล้ว `push --force` | `main` ไม่มี `secret.txt` แล้ว **แต่ commit และ blob ยังอยู่บน server** และใน clone ของ bob |
-| 2 | ทำตามคู่มือ: clone ใหม่ รัน `git filter-repo --invert-paths --path secret.txt` แล้ว force push | history ใหม่ไม่มี `secret.txt` เลยสักที่ **แต่ object เดิมยังอยู่บน server** และ `refs/pull/1/head` ยังชี้ไปที่ commit ลับ |
-| 3a | คนนอกที่ไม่เคย clone มาก่อน fetch `refs/pull/1/head` | ได้ secret ออกมา (ref ของ PR สร้างฝั่ง server เจ้าของ repo จึง force push ทับไม่ได้) |
-| 3b | ลบ ref ของ PR ทิ้งจน commit ลับไม่มีอะไรชี้อยู่ (dangling) แล้วให้คนนอก fetch ด้วย SHA ตรง ๆ | protocol v0: **ถูกปฏิเสธ**, protocol v2 (ค่า default): **ดึงได้** |
-| 4 | รัน `git gc` และ `git gc --prune=now` บน server | **ยังอยู่ทั้งสองแบบ** เพราะ reflog ฝั่ง server ยังอ้างถึงอยู่ (และ `gc` ธรรมดามี grace period 2 สัปดาห์) |
-| 5 | `git reflog expire --expire=now --all && git gc --prune=now` บน server | หายจาก server แล้ว fetch ด้วย SHA ไม่ได้อีก **แต่ clone ของ bob และ repo ในเครื่องของ alice ยังมีอยู่** |
+| 0 | Create `server.git` (bare). Alice commits `secret.txt` and pushes. Bob clones. A `refs/pull/1/head` ref is created pointing at the secret commit to simulate a PR. | |
+| 1 | Alice removes the secret commit with `rebase --onto`, then `push --force`. | `main` no longer contains `secret.txt`, **but the commit and blob are still on the server**, and in Bob's clone. |
+| 2 | Do it by the book: fresh clone, run `git filter-repo --invert-paths --path secret.txt`, then force push. | The new history has no `secret.txt` anywhere, **but the old objects are still on the server**, and `refs/pull/1/head` still points at the secret commit. |
+| 3a | An outsider who never cloned the repo fetches `refs/pull/1/head`. | They get the secret. PR refs are created by the server, so the repo owner cannot force push over them. |
+| 3b | Delete the PR ref so nothing points at the secret commit (it is dangling), then have the outsider fetch it by SHA. | Protocol v0: **refused**. Protocol v2 (the default): **fetched**. |
+| 4 | Run `git gc` and `git gc --prune=now` on the server. | **Still there after both**, because the server's reflog still references it (and plain `gc` also has a 2-week grace period). |
+| 5 | Run `git reflog expire --expire=now --all && git gc --prune=now` on the server. | Gone from the server and can no longer be fetched by SHA, **but still present in Bob's clone and in Alice's local repo**. |
 
-ตัวอย่างผลลัพธ์ (ตัดมาบางส่วน):
+Sample output (excerpt, messages are in Thai: `[ยังอยู่]` = still present, `[หายแล้ว]` = gone, `[ดึงได้]` = fetched, `[ดึงไม่ได้]` = refused):
 
 ```
 == 2. วิธีที่ 2: git filter-repo ลบ secret.txt ออกจากทุก commit แล้ว force push ==
@@ -57,63 +60,63 @@ pip install git-filter-repo
    [ยังอยู่] แต่ใน clone ของ bob (ไม่มีใครตามไปลบให้ได้)
 ```
 
-SHA จะเปลี่ยนไปทุกครั้งที่รัน เพราะ commit มีเวลาจริงอยู่ในนั้น
+SHAs change on every run, because commits include the current time.
 
-## ลองดูเองทีละคำสั่ง
+## Exploring by hand
 
-หลังรันสคริปต์แล้ว ใช้ `work/` ลองต่อเองได้ ตัวอย่างเช่น
+After running the script you can poke around in `work/`, for example:
 
 ```bash
 cd work
 ```
 
-หา SHA ของ commit ลับจาก clone ของ bob:
+Find the SHA of the secret commit from Bob's clone:
 
 ```bash
 SHA=$(git -C bob log --format=%H -1 -- secret.txt); echo $SHA
 ```
 
-อ่านไฟล์ลับจาก clone ของ bob (ตอนนี้ server ถูก gc ไปแล้ว แต่ bob ยังมีอยู่):
+Read the secret from Bob's clone (the server has been cleaned by now, but Bob still has it):
 
 ```bash
 git -C bob show $SHA:secret.txt
 ```
 
-ดู object ที่ไม่มี ref ชี้ใน repo ของ alice:
+List objects in Alice's repo that no ref points to:
 
 ```bash
 git -C alice fsck --unreachable --no-reflogs
 ```
 
-ถ้าจะดูขั้นไหนให้ละเอียด ให้ใส่ `exit` ไว้ใน `repro.sh` ตรงจุดที่ต้องการแล้วรันใหม่
-จากนั้นใช้ `git -C work/server.git cat-file -p <sha>`, `git -C work/server.git for-each-ref` หรือ
-`git -C work/server.git reflog show main` ดูสถานะของ server ได้
+To inspect a particular step in detail, add an `exit` at that point in `repro.sh` and rerun it.
+Then inspect the server with `git -C work/server.git cat-file -p <sha>`, `git -C work/server.git for-each-ref`,
+or `git -C work/server.git reflog show main`.
 
-## ข้อสังเกตจากผลที่ได้
+## Takeaways
 
-1. **force push ไม่ได้ลบอะไรเลย** แค่ย้าย `refs/heads/main` ไปชี้ commit อื่น
-   object เดิมยังอยู่ในฐานข้อมูล object ของ server ทุกตัว
-2. **filter-repo ทำงานในเครื่องเราเท่านั้น** ได้ history ใหม่ที่สะอาด แต่ push ขึ้นไปก็เป็นแค่การเพิ่ม object ใหม่และย้าย ref
-   ไม่ได้สั่งให้ server ลบ object เก่า
-3. **ref ที่ server สร้างเอง** เช่น `refs/pull/*` (GitHub, Gitea) และ `refs/merge-requests/*` (GitLab)
-   ทำให้ commit ลับยัง reachable อยู่ ทำให้ `gc` ลบไม่ได้ และเจ้าของ repo push ทับเองไม่ได้
-4. **ไม่ต้องมี ref ก็ดึงได้** ถ้า server ยังไม่ได้ gc และ client ใช้ protocol v2 (default ตั้งแต่ Git 2.26)
-   แค่รู้ SHA ก็ fetch commit ที่ dangling อยู่ได้ แม้ server จะไม่ได้เปิด `uploadpack.allowAnySHA1InWant`
-   ส่วน protocol v0 ถึงจะเช็คว่าต้องเป็น ref ที่ประกาศไว้ (ผลนี้ทดสอบกับ Git 2.43)
-5. **`gc` ธรรมดาไม่พอ** reflog ฝั่ง server ยังอ้างถึง object อยู่ และ object ที่ไม่มีอะไรอ้างถึงก็ยังถูกเก็บไว้อีก 2 สัปดาห์
-   ต้อง expire reflog และ `gc --prune=now` ฝั่ง server ซึ่งบน hosted service ผู้ใช้ทำเองไม่ได้
-   (GitHub/Bitbucket ต้องให้ Support ทำ ส่วน GitLab ใช้เมนู Remove blobs)
-6. **clone ที่คนอื่นดึงไปแล้วไม่มีทางลบได้** แม้ server จะสะอาดแล้ว bob ก็ยังอ่าน secret ได้
-   fork, mirror และ CI cache ก็เป็นแบบเดียวกัน
+1. **Force push deletes nothing.** It only moves `refs/heads/main` to a different commit.
+   Every old object is still in the server's object database.
+2. **filter-repo only works on your local copy.** It produces a clean new history, but pushing it just adds new objects and moves refs.
+   It does not tell the server to delete the old objects.
+3. **Refs created by the server**, such as `refs/pull/*` (GitHub, Gitea) and `refs/merge-requests/*` (GitLab),
+   keep the secret commit reachable, so `gc` cannot remove it and the repo owner cannot push over them.
+4. **No ref is needed to fetch it.** Until the server runs gc, a client using protocol v2 (the default since Git 2.26)
+   can fetch a dangling commit just by knowing its SHA, even without `uploadpack.allowAnySHA1InWant` enabled on the server.
+   Only protocol v0 checks that the requested object is an advertised ref. (Observed with Git 2.43.)
+5. **Plain `gc` is not enough.** The server's reflog still references the objects, and unreferenced objects are kept for another 2 weeks.
+   You have to expire the reflog and run `gc --prune=now` on the server, which users of hosted services cannot do themselves
+   (GitHub and Bitbucket require a Support request; GitLab has the Remove blobs feature).
+6. **Clones that others already pulled can never be cleaned.** Even after the server is clean, Bob can still read the secret.
+   Forks, mirrors, and CI caches are the same.
 
-**สรุป:** secret ที่ push ไปแล้วให้ถือว่ารั่วไปแล้ว ต้อง rotate ก่อนเสมอ การเขียน history ใหม่เป็นแค่การเก็บกวาดตามหลัง
+**Bottom line:** treat any secret that has been pushed as leaked. Rotate it first, always. Rewriting history is only cleanup afterwards.
 
-## ลองกับ GitHub จริง (ถ้าอยากลอง)
+## Trying it on real GitHub (optional)
 
-ใช้ repo ทิ้งได้และใช้ค่าปลอมเท่านั้น อย่าใช้ secret จริง
+Use a throwaway repo and fake values only. Never use a real secret.
 
-1. สร้าง repo ใหม่บน GitHub แล้ว push commit ที่มีไฟล์ปลอม เช่น `secret.txt` จดเลข SHA ไว้
-2. ลบ commit นั้นด้วย `git reset --hard HEAD~1` แล้ว `git push --force`
-3. เปิด `https://github.com/<owner>/<repo>/commit/<SHA>` จะยังเห็น commit อยู่
-   (GitHub จะแสดงแถบเตือนว่า commit นี้ไม่ได้อยู่ใน branch ใดของ repo)
-4. ถ้าเคยเปิด PR จาก commit นั้นไว้ ก็ลอง `git fetch origin pull/<N>/head` จะยังได้ commit เดิมกลับมา
+1. Create a new repo on GitHub, push a commit containing a fake file such as `secret.txt`, and note its SHA.
+2. Remove that commit with `git reset --hard HEAD~1`, then `git push --force`.
+3. Open `https://github.com/<owner>/<repo>/commit/<SHA>`: the commit is still visible
+   (GitHub shows a banner saying the commit does not belong to any branch of the repository).
+4. If you opened a PR from that commit, `git fetch origin pull/<N>/head` still brings the original commit back.
