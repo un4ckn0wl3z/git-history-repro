@@ -44,9 +44,24 @@ The [repro workflow](.github/workflows/repro.yml) runs everything on GitHub, so 
   1. pushes a commit with a **fake** secret to a temporary branch `leak-demo/<run id>`
   2. removes it with `git filter-repo` and force pushes
   3. deletes the branch
-  4. asks GitHub for the commit by SHA through the REST API and with `git fetch <sha>` into an empty repo
+  4. checks, without credentials like any visitor, every place GitHub **still shows** it:
 
-  The job fails if GitHub no longer returns the fake secret. The Summary links the commit so you can open it in a browser.
+     | URL | |
+     |---|---|
+     | `github.com/<repo>/commit/<sha>` (and `.patch`, `.diff`) | commit page with the diff |
+     | `github.com/<repo>/blob/<sha>/secret.txt` | file view |
+     | `github.com/<repo>/raw/<sha>/secret.txt`, `raw.githubusercontent.com/<repo>/<sha>/secret.txt` | raw file |
+     | `github.com/<repo>/tree/<sha>`, `github.com/<repo>/archive/<sha>.zip` | the whole tree, as a page or a zip |
+     | `api.github.com/repos/<repo>/commits/<sha>`, `.../contents/secret.txt?ref=<sha>` | REST API |
+     | `git fetch https://github.com/<repo> <sha>` into an empty repo | Git itself |
+
+  5. checks every place it is **not visible**: the deleted branch's page and API (404), `secret.txt` on `main` (404),
+     and a fresh `git clone` of every branch and tag (the commit is not in it, 0 commits touch `secret.txt`)
+
+  The console prints each URL with its result (`[VISIBLE]` / `[NOT_VISIBLE]`), so you can click them yourself.
+  The same list is in the job's Summary. A page counts as VISIBLE only if it returns HTTP 200 and, for pages that
+  show file content, the fake secret is actually in the response. NOT_VISIBLE means HTTP 404. Any other status
+  (403, 429, 5xx) is ERROR and fails the job, so a rate limit can never look like a pass.
 
   Each run **intentionally leaves an unreachable commit with a fake secret in this repository**. Only GitHub Support can remove it.
   If you fork this repo, the demo runs against your fork.

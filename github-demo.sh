@@ -56,49 +56,107 @@ fi
 say "branch is gone; no branch or tag on GitHub contains $SECRET_COMMIT"
 
 # ----------------------------------------------------------------------
-hr "4. Ask GitHub for the commit by SHA (no clone, no ref)"
-API=NOT_FOUND; API_CONTENT=-
-if gh api "repos/$REPO/commits/$SECRET_COMMIT" --jq .sha >/dev/null 2>&1; then
-  API=FOUND
-  API_CONTENT=$(gh api "repos/$REPO/contents/secret.txt?ref=$SECRET_COMMIT" --jq .content 2>/dev/null | base64 -d 2>/dev/null || echo -)
-fi
-say "REST API  GET /repos/$REPO/commits/<sha> : $API"
-say "          secret.txt at that commit       : $API_CONTENT"
-
-FETCH=REFUSED; FETCH_CONTENT=-
-OUTSIDER=$(mktemp -d)
-git init -q "$OUTSIDER"
+# Every check below states what this demo expects. A mismatch is marked UNEXPECTED
+# and fails the job at the end.
+CHECKS=0; MISMATCHES=0; ROWS=""
+PRIVATE=$(gh api "repos/$REPO" --jq .private 2>/dev/null || echo unknown)
 AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+BODY=$(mktemp)
+
+# record <expected> <got> <what> <detail>
+record() {
+  local mark=""
+  CHECKS=$((CHECKS + 1))
+  if [ "$1" != "$2" ]; then MISMATCHES=$((MISMATCHES + 1)); mark="   <-- UNEXPECTED, expected $1"; fi
+  printf '   %-13s %s\n' "[$2]" "$3"
+  printf '   %-13s %s%s\n' "" "$4" "$mark"
+  ROWS+="| **$2** | $3 | $4${mark:+ ⚠️ expected $1} |"$'\n'
+}
+
+# url <expected VISIBLE|NOT_VISIBLE> <url> <description> [check-body]
+# VISIBLE = HTTP 200 and, when check-body is given, the fake secret is in the response.
+# NOT_VISIBLE = HTTP 404. Any other status is ERROR, which never counts as a match.
+# Pages on github.com are fetched with no credentials, exactly like any visitor.
+url() {
+  local expected="$1" u="$2" desc="$3" check_body="${4:-}" code got=NOT_VISIBLE has="" hdr=()
+  if [ "$PRIVATE" = true ] && [[ "$u" == https://github.com/* ]]; then
+    record "$expected" SKIPPED "$u" "$desc (private repo: open it in a browser while signed in)"
+    CHECKS=$((CHECKS - 1)); [ "$expected" != SKIPPED ] && MISMATCHES=$((MISMATCHES - 1))
+    return
+  fi
+  # the API and raw host accept the token; it also avoids the shared-IP rate limit on runners
+  [[ "$u" == https://api.github.com/* || "$u" == https://raw.githubusercontent.com/* ]] && \
+    hdr=(-H "Authorization: Bearer $GH_TOKEN")
+  code=$(curl -sL "${hdr[@]}" -o "$BODY" -w '%{http_code}' "$u" || echo 000)
+  if [ "$code" = 200 ]; then
+    if [ -z "$check_body" ]; then got=VISIBLE
+    elif grep -qF "$FAKE" "$BODY"; then got=VISIBLE; has=", fake secret is in the response"
+    else has=", but the fake secret is NOT in the response"; fi
+  elif [ "$code" != 404 ]; then
+    got=ERROR   # 403, 429, 5xx...: not proof of anything either way
+  fi
+  record "$expected" "$got" "$u" "HTTP $code - $desc$has"
+}
+
+# ----------------------------------------------------------------------
+hr "4. Still visible on GitHub (open these URLs yourself: no clone, no branch needed)"
+ROWS+=$'\n### Still visible on GitHub\n\n| Result | URL | Detail |\n|---|---|---|\n'
+url VISIBLE "https://github.com/$REPO/commit/$SECRET_COMMIT"                 "commit page with the diff"            body
+url VISIBLE "https://github.com/$REPO/commit/$SECRET_COMMIT.patch"           "commit as a patch"                    body
+url VISIBLE "https://github.com/$REPO/commit/$SECRET_COMMIT.diff"            "commit as a diff"                     body
+url VISIBLE "https://github.com/$REPO/blob/$SECRET_COMMIT/secret.txt"        "file view at that commit"             body
+url VISIBLE "https://github.com/$REPO/raw/$SECRET_COMMIT/secret.txt"         "raw file"                             body
+url VISIBLE "https://raw.githubusercontent.com/$REPO/$SECRET_COMMIT/secret.txt" "raw file (raw host)"               body
+url VISIBLE "https://github.com/$REPO/tree/$SECRET_COMMIT"                   "browse the whole tree at that commit"
+url VISIBLE "https://github.com/$REPO/archive/$SECRET_COMMIT.zip"            "download the tree as a zip"
+url VISIBLE "https://api.github.com/repos/$REPO/commits/$SECRET_COMMIT"      "REST API: the commit"
+url VISIBLE "https://api.github.com/repos/$REPO/contents/secret.txt?ref=$SECRET_COMMIT" "REST API: the file (base64)"
+
+OUTSIDER=$(mktemp -d); git init -q "$OUTSIDER"; got=NOT_VISIBLE; detail="git fetch refused the SHA"
 if git -C "$OUTSIDER" -c http.extraHeader="Authorization: Basic $AUTH" \
      fetch -q "https://github.com/$REPO" "$SECRET_COMMIT" 2>/dev/null; then
-  FETCH=FETCHED
-  FETCH_CONTENT=$(git -C "$OUTSIDER" show FETCH_HEAD:secret.txt 2>/dev/null || echo -)
+  if [ "$(git -C "$OUTSIDER" show FETCH_HEAD:secret.txt 2>/dev/null)" = "$FAKE" ]; then
+    got=VISIBLE; detail="git fetch by SHA into an empty repo, secret.txt matches the fake secret"
+  else detail="git fetch by SHA worked, but secret.txt did not match"; fi
 fi
 rm -rf "$OUTSIDER"
-say "git fetch <sha> into an empty repo        : $FETCH"
-say "          secret.txt at that commit       : $FETCH_CONTENT"
-say "open it in a browser: https://github.com/$REPO/commit/$SECRET_COMMIT"
+record VISIBLE "$got" "git fetch https://github.com/$REPO $SECRET_COMMIT" "$detail"
 
-cat >> "$SUMMARY" <<EOF
-## Real GitHub demo
+# ----------------------------------------------------------------------
+hr "5. Not visible in the repository itself (branches, main, a fresh clone)"
+ROWS+=$'\n### Not visible in the repository itself\n\n| Result | Where | Detail |\n|---|---|---|\n'
+url NOT_VISIBLE "https://github.com/$REPO/tree/$BRANCH"                       "the deleted branch"
+url NOT_VISIBLE "https://github.com/$REPO/blob/main/secret.txt"               "secret.txt on main"
+url NOT_VISIBLE "https://api.github.com/repos/$REPO/branches/$BRANCH"         "REST API: the deleted branch"
 
-| Step | |
-|---|---|
-| Pushed fake secret to | \`$BRANCH\` |
-| Secret commit | [\`${SECRET_COMMIT:0:7}\`](https://github.com/$REPO/commit/$SECRET_COMMIT) |
-| Then | \`git filter-repo\` + force push, then deleted the branch |
-| REST API \`commits/<sha>\` | **$API** |
-| \`git fetch <sha>\` into an empty repo | **$FETCH** |
-| \`secret.txt\` read back | \`${API_CONTENT}\` / \`${FETCH_CONTENT}\` |
+CLONE=$(mktemp -d)
+if git -c http.extraHeader="Authorization: Basic $AUTH" clone -q --bare "https://github.com/$REPO" "$CLONE/repo.git"; then
+  IN_CLONE=$(git -C "$CLONE/repo.git" cat-file -e "$SECRET_COMMIT" 2>/dev/null && echo VISIBLE || echo NOT_VISIBLE)
+  TOUCHING=$(git -C "$CLONE/repo.git" log --all --oneline -- secret.txt | wc -l | tr -d ' ')
+  BRANCHES=$(git -C "$CLONE/repo.git" for-each-ref --format='%(refname:short)' refs/heads refs/tags | tr '\n' ' ')
+  record NOT_VISIBLE "$IN_CLONE" "git clone https://github.com/$REPO" \
+    "fresh clone of every branch and tag (${BRANCHES% }): secret commit present? $IN_CLONE"
+  record 0 "$TOUCHING" "git log --all -- secret.txt (in that clone)" "$TOUCHING commits touch secret.txt"
+else
+  record NOT_VISIBLE ERROR "git clone https://github.com/$REPO" "clone failed"
+fi
+rm -rf "$CLONE"
+rm -f "$BODY"
 
-Click the commit link: GitHub still serves it, with a banner saying it does not belong to any branch of this repository.
-EOF
+{
+  echo "## Real GitHub demo"
+  echo
+  echo "Fake secret \`$FAKE\` was pushed in commit \`$SECRET_COMMIT\` on branch \`$BRANCH\`,"
+  echo "then removed with \`git filter-repo\` + force push, then the branch was deleted."
+  printf '%s\n' "$ROWS"
+} >> "$SUMMARY"
 
 # ----------------------------------------------------------------------
 hr "Result"
-if [ "$API" = FOUND ] && [ "$API_CONTENT" = "$FAKE" ]; then
-  say "GitHub still serves the commit and the fake secret after filter-repo + force push + branch delete"
+if [ "$MISMATCHES" -eq 0 ]; then
+  say "all $CHECKS checks matched: GitHub still serves the fake secret by SHA,"
+  say "while the branch, main and a fresh clone show no trace of it"
 else
-  say "UNEXPECTED: GitHub did not return the secret commit through the API"
+  say "$MISMATCHES of $CHECKS checks did NOT match the expected results (see UNEXPECTED above)"
   exit 1
 fi
