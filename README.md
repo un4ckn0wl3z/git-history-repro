@@ -44,7 +44,7 @@ The job fails if any result is not what the demo expects.
 
 ## Example you can open now
 
-From [run 47077205121](https://github.com/un4ckn0wl3z/git-history-repro/actions/runs/47077205121):
+**`filter-repo` job**, from [run 47077205121](https://github.com/un4ckn0wl3z/git-history-repro/actions/runs/47077205121):
 
 | Commit | Old SHA (still on GitHub) | New SHA |
 |---|---|---|
@@ -53,6 +53,18 @@ From [run 47077205121](https://github.com/un4ckn0wl3z/git-history-repro/actions/
 | Add setup steps to README | [`832ea96`](https://github.com/un4ckn0wl3z/git-history-repro/commit/832ea964b829639703d854eba25c2421b5b09f50) | [`f912d44`](https://github.com/un4ckn0wl3z/git-history-repro/commit/f912d44f12eb1802504c8de4a2f7c03523cbd722) |
 
 The password is still here: [config/.env at the old SHA](https://github.com/un4ckn0wl3z/git-history-repro/blob/9940c00ab134cadccf7265e6749b64adc8051189/config/.env)
+
+**`github-docs` job** (GitHub's own steps, `git-filter-repo --sensitive-data-removal`),
+from [run 47083539182](https://github.com/un4ckn0wl3z/git-history-repro/actions/runs/47083539182):
+
+| Commit | Old SHA (still on GitHub) | New SHA |
+|---|---|---|
+| Add database config **← leak** | [`dc18a5d`](https://github.com/un4ckn0wl3z/git-history-repro/commit/dc18a5de74da9334a04b2e383c70f07032bc5c02) | [`f4b0bad`](https://github.com/un4ckn0wl3z/git-history-repro/commit/f4b0badc40f8fd5eb7de33e5f77324e2332d238a) |
+| Add /users endpoint | [`c428524`](https://github.com/un4ckn0wl3z/git-history-repro/commit/c4285243a26e32e81a385c55f3bd60523613538a) | [`4ab63c2`](https://github.com/un4ckn0wl3z/git-history-repro/commit/4ab63c2cafcc9a5b15b47598b45cb48d44a2af81) |
+| Add setup steps to README | [`8e18cd3`](https://github.com/un4ckn0wl3z/git-history-repro/commit/8e18cd3c47d4892e84ddf5d625a2624f35f6e086) | [`d990877`](https://github.com/un4ckn0wl3z/git-history-repro/commit/d990877e7ec38ab519a26b5847e101139448eea4) |
+
+The password is still here: [config/.env at the old SHA](https://github.com/un4ckn0wl3z/git-history-repro/blob/dc18a5de74da9334a04b2e383c70f07032bc5c02/config/.env)
+(`dc18a5d` is also the **First Changed Commit** that `--sensitive-data-removal` reported, the SHA GitHub asks you to send to Support)
 
 > Each demo run leaves commits with a **fake** password in this repo on purpose. Only GitHub Support can remove them.
 
