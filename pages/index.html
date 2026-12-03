@@ -63,6 +63,9 @@
   footer{color:var(--muted);font-size:12px;margin-top:24px;text-align:center}
   .theme{position:absolute;top:16px;right:16px}
   .theme button{background:transparent;border:1px solid var(--border);color:var(--muted);padding:4px 10px;font-size:12px}
+  a.pat{display:inline-block;background:var(--accent);color:#fff;border-radius:6px;padding:6px 12px;font-size:13px;font-weight:600}
+  a.pat:hover{text-decoration:none;filter:brightness(1.08)}
+  a.pat.secondary{background:transparent;color:var(--accent);border:1px solid var(--border)}
 </style>
 </head>
 <body>
@@ -106,7 +109,19 @@
       <div>
         <label for="token">GitHub token (optional)</label>
         <input id="token" type="password" placeholder="raises rate limit 60 → 5000 req/hr" autocomplete="off">
-        <div class="hint">Memory only. A read-only token (public_repo / contents:read) is enough. Needed for private repos.</div>
+        <div class="hint">
+          Memory only. Read-only is enough; needed for private repos. No one-click auto-token is possible on a
+          static page (that needs an OAuth server), but these open GitHub's token page with the scope pre-filled —
+          just click <em>Generate</em> and paste the token back here:
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <a class="pat" href="https://github.com/settings/tokens/new?scopes=public_repo&amp;description=Dangling+Commit+Finder"
+             target="_blank" rel="noopener">Create token — public repos</a>
+          <a class="pat" href="https://github.com/settings/tokens/new?scopes=repo&amp;description=Dangling+Commit+Finder"
+             target="_blank" rel="noopener">Create token — incl. private (repo)</a>
+          <a class="pat secondary" href="https://github.com/settings/personal-access-tokens/new"
+             target="_blank" rel="noopener">Fine-grained (choose repo, Contents: Read)</a>
+        </div>
       </div>
       <div>
         <label for="maxReach">Max commits to list on the branch</label>
