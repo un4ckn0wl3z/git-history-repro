@@ -12,3 +12,8 @@ app = Flask(__name__)
 @app.get("/")
 def index():
     return "ok"
+
+
+@app.get("/users")
+def users():
+    return []
