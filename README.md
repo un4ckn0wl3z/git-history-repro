@@ -48,16 +48,7 @@ The [repro workflow](.github/workflows/repro.yml) runs everything on GitHub, so 
      `Add /users endpoint` → `Add setup steps to README`, and pushes it
   2. tries the naive fix: deletes `config/.env` in a new commit (the file is still in the history)
   3. does the proper fix: `git filter-repo --invert-paths --path config/.env`, then force push. The branch is kept,
-     and the console prints the old and new SHA of every commit:
-
-     ```
-     commit                                     old SHA      new SHA
-     Initial commit                             6736888   -> 6736888    unchanged (before the leak)
-     Add database config                        8f07726   -> 8223621    rewritten
-     Add /users endpoint                        730153f   -> df06d11    rewritten
-     Add setup steps to README                  a653d81   -> 1bee8e5    rewritten
-     Remove .env from repo, add .env.example    f9ef6f1   -> b2ec83a    rewritten
-     ```
+     and the console prints the old and new SHA of every commit (see the [example below](#example-old-commits-you-can-open-right-now)).
 
   4. opens the **old** SHAs on GitHub without credentials, like any visitor: the commit page, `.patch`,
      `blob/<old sha>/config/.env` (also at a later old commit), `raw.githubusercontent.com`, the zip, the REST API,
@@ -72,6 +63,48 @@ The [repro workflow](.github/workflows/repro.yml) runs everything on GitHub, so 
 
   Each run **intentionally leaves unreachable commits with a fake password in this repository**. Only GitHub Support
   can remove them. If you fork this repo, the demo runs against your fork.
+
+### Example: old commits you can open right now
+
+From demo run [47077205121](https://github.com/un4ckn0wl3z/git-history-repro/actions/runs/47077205121).
+`git filter-repo` removed `config/.env` and gave every commit from the leak onward a new SHA:
+
+| Commit | Old SHA (no branch has it, still on GitHub) | New SHA (after filter-repo) |
+|---|---|---|
+| Initial commit | [`02dccec`](https://github.com/un4ckn0wl3z/git-history-repro/commit/02dcceca783404cc491833da2743c75be91a70a2) | [`02dccec`](https://github.com/un4ckn0wl3z/git-history-repro/commit/02dcceca783404cc491833da2743c75be91a70a2) (unchanged: before the leak) |
+| Add database config | [`9940c00`](https://github.com/un4ckn0wl3z/git-history-repro/commit/9940c00ab134cadccf7265e6749b64adc8051189) **← the leak** | [`474005e`](https://github.com/un4ckn0wl3z/git-history-repro/commit/474005e540afcf3b2f79aedf4c25bb36c95e58e2) |
+| Add /users endpoint | [`c6f2298`](https://github.com/un4ckn0wl3z/git-history-repro/commit/c6f229868b45b8ce8b041863b57e759872ddfc4e) | [`ce74e5a`](https://github.com/un4ckn0wl3z/git-history-repro/commit/ce74e5a5a1576420bb485276cca98107927431ed) |
+| Add setup steps to README | [`832ea96`](https://github.com/un4ckn0wl3z/git-history-repro/commit/832ea964b829639703d854eba25c2421b5b09f50) | [`f912d44`](https://github.com/un4ckn0wl3z/git-history-repro/commit/f912d44f12eb1802504c8de4a2f7c03523cbd722) |
+| Remove .env from repo, add .env.example | [`3634f0d`](https://github.com/un4ckn0wl3z/git-history-repro/commit/3634f0d4d203620ffc1c1ce20bb1cbccf5c78a8b) | [`23d1903`](https://github.com/un4ckn0wl3z/git-history-repro/commit/23d19035873e0e3ed9a24c543f674ca3639de786) |
+
+Open an old SHA and the fake password is still there, with no login and no clone:
+
+- the leak commit, with the password in the diff:
+  <https://github.com/un4ckn0wl3z/git-history-repro/commit/9940c00ab134cadccf7265e6749b64adc8051189>
+- `config/.env` at the leak commit:
+  <https://github.com/un4ckn0wl3z/git-history-repro/blob/9940c00ab134cadccf7265e6749b64adc8051189/config/.env>
+- `config/.env` at a later commit, which was also rewritten:
+  <https://github.com/un4ckn0wl3z/git-history-repro/blob/832ea964b829639703d854eba25c2421b5b09f50/config/.env>
+- the raw file:
+  <https://raw.githubusercontent.com/un4ckn0wl3z/git-history-repro/9940c00ab134cadccf7265e6749b64adc8051189/config/.env>
+- or with Git, into an empty repo:
+
+  ```bash
+  git init leak && cd leak
+  ```
+
+  ```bash
+  git fetch https://github.com/un4ckn0wl3z/git-history-repro 9940c00ab134cadccf7265e6749b64adc8051189
+  ```
+
+  ```bash
+  git show FETCH_HEAD:config/.env
+  ```
+
+Opening an old commit, GitHub shows a banner saying it does not belong to any branch of this repository.
+
+Every demo run recreates [`demo-leaked-secret`](https://github.com/un4ckn0wl3z/git-history-repro/commits/demo-leaked-secret),
+so after the next run the "new SHA" column above is no longer on the branch either. Those commits stay viewable by SHA too.
 
 ## What the script does
 
