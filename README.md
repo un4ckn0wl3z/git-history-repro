@@ -27,8 +27,6 @@ The script builds everything in a `work/` directory, which is deleted and recrea
 It does not touch your Git configuration, because it sets `GIT_CONFIG_GLOBAL=/dev/null`.
 To build somewhere else, pass a path, e.g. `./repro.sh /tmp/repro`.
 
-The script's output messages are in Thai; the steps and results are described in English below.
-
 ## What the script does
 
 | Step | Action | Result |
@@ -41,23 +39,23 @@ The script's output messages are in Thai; the steps and results are described in
 | 4 | Run `git gc` and `git gc --prune=now` on the server. | **Still there after both**, because the server's reflog still references it (and plain `gc` also has a 2-week grace period). |
 | 5 | Run `git reflog expire --expire=now --all && git gc --prune=now` on the server. | Gone from the server and can no longer be fetched by SHA, **but still present in Bob's clone and in Alice's local repo**. |
 
-Sample output (excerpt, messages are in Thai: `[ยังอยู่]` = still present, `[หายแล้ว]` = gone, `[ดึงได้]` = fetched, `[ดึงไม่ได้]` = refused):
+Sample output (excerpt):
 
 ```
-== 2. วิธีที่ 2: git filter-repo ลบ secret.txt ออกจากทุก commit แล้ว force push ==
-   มี commit ไหนใน main ที่ยังมี secret.txt: 0 commit
+== 2. Method 2: git filter-repo removes secret.txt from every commit, then force push ==
+   commits in main that still contain secret.txt: 0
 
-   [ยังอยู่] commit ลับเดิม ยังอยู่บน server
-   [ยังอยู่] blob secret.txt ยังอยู่บน server
-   refs/pull/1/head ยังชี้ที่: 0aef3cd  (= commit ลับ)
+   [PRESENT] original secret commit on the server
+   [PRESENT] secret.txt blob on the server
+   refs/pull/1/head still points at: e45c3fb  (= the secret commit)
 
-== 3. คนนอกที่ไม่เคย clone ดึง commit ลับด้วย SHA ได้ไหม ==
-   [ดึงไม่ได้] protocol v0: คนนอก fetch 0aef3cd ด้วย SHA ไม่ได้
-   [ดึงได้] protocol v2: คนนอก fetch 0aef3cd ด้วย SHA ได้ ได้เนื้อหา: AWS_SECRET=hunter2-DO-NOT-LEAK
+== 3. Can an outsider who never cloned fetch the secret commit? ==
+   [REFUSED] protocol v0: outsider could not fetch e45c3fb by SHA
+   [FETCHED] protocol v2: outsider fetched e45c3fb by SHA, got: AWS_SECRET=hunter2-DO-NOT-LEAK
 
-== 5. สิ่งเดียวที่ลบได้จริง: expire reflog + gc --prune=now ฝั่ง server ==
-   [หายแล้ว] blob secret.txt บน server
-   [ยังอยู่] แต่ใน clone ของ bob (ไม่มีใครตามไปลบให้ได้)
+== 5. The only real removal: expire the reflog + gc --prune=now on the server ==
+   [GONE] secret.txt blob on the server
+   [PRESENT] but in Bob's clone (nobody can clean that up)
 ```
 
 SHAs change on every run, because commits include the current time.
