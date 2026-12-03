@@ -39,32 +39,39 @@ The [repro workflow](.github/workflows/repro.yml) runs everything on GitHub, so 
 - **Local repro** runs `repro.sh` on every push and pull request. Open the run in the
   [Actions tab](https://github.com/un4ckn0wl3z/git-history-repro/actions/workflows/repro.yml):
   the full output is in the job's **Summary**.
-- **Real GitHub demo** runs only when you start it by hand: Actions → **repro** → **Run workflow**, and tick
-  *"Also run the demo against this repo on real GitHub"*. [`github-demo.sh`](github-demo.sh) then, on this repository:
-  1. pushes a commit with a **fake** secret to a temporary branch `leak-demo/<run id>`
-  2. removes it with `git filter-repo` and force pushes
-  3. deletes the branch
-  4. checks, without credentials like any visitor, every place GitHub **still shows** it:
+- **Real GitHub demo** is the real use case: *"I accidentally pushed a secret, cleaned it out of the history with
+  `git filter-repo`, and every commit got a new SHA. Is it gone?"* It runs only when you start it by hand:
+  Actions → **repro** → **Run workflow**, and tick the demo option. [`github-demo.sh`](github-demo.sh) then, on this repository:
+  1. builds a small project history on the branch [`demo-leaked-secret`](https://github.com/un4ckn0wl3z/git-history-repro/commits/demo-leaked-secret)
+     (an orphan branch standing in for a project's `main`; this repo's own `main` is never touched):
+     `Initial commit` → `Add database config` (**commits `config/.env` with a fake password**) →
+     `Add /users endpoint` → `Add setup steps to README`, and pushes it
+  2. tries the naive fix: deletes `config/.env` in a new commit (the file is still in the history)
+  3. does the proper fix: `git filter-repo --invert-paths --path config/.env`, then force push. The branch is kept,
+     and the console prints the old and new SHA of every commit:
 
-     | URL | |
-     |---|---|
-     | `github.com/<repo>/commit/<sha>` (and `.patch`, `.diff`) | commit page with the diff |
-     | `github.com/<repo>/blob/<sha>/secret.txt` | file view |
-     | `github.com/<repo>/raw/<sha>/secret.txt`, `raw.githubusercontent.com/<repo>/<sha>/secret.txt` | raw file |
-     | `github.com/<repo>/tree/<sha>`, `github.com/<repo>/archive/<sha>.zip` | the whole tree, as a page or a zip |
-     | `api.github.com/repos/<repo>/commits/<sha>`, `.../contents/secret.txt?ref=<sha>` | REST API |
-     | `git fetch https://github.com/<repo> <sha>` into an empty repo | Git itself |
+     ```
+     commit                                     old SHA      new SHA
+     Initial commit                             6736888   -> 6736888    unchanged (before the leak)
+     Add database config                        8f07726   -> 8223621    rewritten
+     Add /users endpoint                        730153f   -> df06d11    rewritten
+     Add setup steps to README                  a653d81   -> 1bee8e5    rewritten
+     Remove .env from repo, add .env.example    f9ef6f1   -> b2ec83a    rewritten
+     ```
 
-  5. checks every place it is **not visible**: the deleted branch's page and API (404), `secret.txt` on `main` (404),
-     and a fresh `git clone` of every branch and tag (the commit is not in it, 0 commits touch `secret.txt`)
+  4. opens the **old** SHAs on GitHub without credentials, like any visitor: the commit page, `.patch`,
+     `blob/<old sha>/config/.env` (also at a later old commit), `raw.githubusercontent.com`, the zip, the REST API,
+     and `git fetch <old sha>` into an empty repo. **All of them still show the password.**
+  5. checks the repository itself: `config/.env` on the branch is 404, the branch's commit list contains none
+     of the old SHAs, and a fresh `git clone` has no commit that touches `config/.env`.
 
-  The console prints each URL with its result (`[VISIBLE]` / `[NOT_VISIBLE]`), so you can click them yourself.
-  The same list is in the job's Summary. A page counts as VISIBLE only if it returns HTTP 200 and, for pages that
-  show file content, the fake secret is actually in the response. NOT_VISIBLE means HTTP 404. Any other status
-  (403, 429, 5xx) is ERROR and fails the job, so a rate limit can never look like a pass.
+  Every URL is printed in the console with its result (`[VISIBLE]` / `[NOT_VISIBLE]`) so you can click it yourself,
+  and the job's Summary has the old → new SHA table with links. A page counts as VISIBLE only if it returns HTTP 200
+  and, for pages that show file content, the fake password is actually in the response. NOT_VISIBLE means HTTP 404.
+  Any other status (403, 429, 5xx) is ERROR and fails the job, so a rate limit can never look like a pass.
 
-  Each run **intentionally leaves an unreachable commit with a fake secret in this repository**. Only GitHub Support can remove it.
-  If you fork this repo, the demo runs against your fork.
+  Each run **intentionally leaves unreachable commits with a fake password in this repository**. Only GitHub Support
+  can remove them. If you fork this repo, the demo runs against your fork.
 
 ## What the script does
 
