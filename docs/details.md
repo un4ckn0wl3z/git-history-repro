@@ -85,6 +85,35 @@ Open an old SHA and the fake password is still there, with no login and no clone
 
 Opening an old commit, GitHub shows a banner saying it does not belong to any branch of this repository.
 
+### The `github-docs` job: GitHub's own steps
+
+The second job runs the same story on the branch
+[`demo-leaked-secret-github`](https://github.com/un4ckn0wl3z/git-history-repro/commits/demo-leaked-secret-github),
+but removes the secret by following GitHub's
+[Removing sensitive data from a repository](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository):
+
+1. clone the repository
+2. `git-filter-repo --sensitive-data-removal --invert-paths --path config/.env`
+3. check that the file is gone from every commit
+4. count affected pull requests: `grep -c '^refs/pull/.*/head$' .git/filter-repo/changed-refs`
+5. force push
+
+The log also shows what `--sensitive-data-removal` adds: the **First Changed Commit(s)**
+(the SHA GitHub asks you to send to Support) and filter-repo's "next steps" list.
+The result is the same as the other job: the old SHAs still show the password.
+
+Two deliberate differences from the docs, both to keep this repo's real `main` untouched:
+
+| Docs | This demo | Why |
+|---|---|---|
+| `git clone` (every branch) and `--sensitive-data-removal` fetches every ref | `git clone --single-branch` and `--no-fetch` | Otherwise `main` is rewritten too |
+| `git push --force --mirror origin` | `git push --force origin demo-leaked-secret-github` | Otherwise `main` is force pushed |
+
+Why `main` would change at all, when it never contained `config/.env`: every commit on `main` is signed
+(GitHub shows **Verified**), and `git filter-repo` drops commit signatures when it rewrites. Tested locally with the docs'
+exact command, all 14 commits on `main` got new SHAs with identical trees. On a real project with signed commits,
+expect every signed commit to be rewritten, not only the ones after the leak.
+
 ### Notes
 
 - Every run recreates `demo-leaked-secret`, so after the next run the "new SHA" column above is no longer on the branch

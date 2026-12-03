@@ -14,8 +14,12 @@ Every commit gets a new SHA, but anyone who knows an old SHA can still read the 
 1. Go to [Actions → repro](https://github.com/un4ckn0wl3z/git-history-repro/actions/workflows/repro.yml)
 2. Click **Run workflow**, tick **"Also run the real use case on GitHub"**, click **Run workflow**
 
-The demo pushes a fake password in `config/.env` to the branch `demo-leaked-secret`,
-removes it with `git filter-repo`, and force pushes.
+The demo pushes a fake password in `config/.env`, removes it with `git filter-repo`, and force pushes. It runs twice:
+
+| Job | Branch | How the secret is removed |
+|---|---|---|
+| `filter-repo` | `demo-leaked-secret` | `git filter-repo --refs <branch> --invert-paths --path config/.env` |
+| `github-docs` | `demo-leaked-secret-github` | the steps from [GitHub's docs](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository): fresh clone, `git-filter-repo --sensitive-data-removal`, check affected PRs, force push |
 
 **Locally (simulated server, no network)**
 

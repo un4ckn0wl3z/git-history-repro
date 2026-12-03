@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       github_demo:
-        description: "Also run the real use case on GitHub (rewrites branch demo-leaked-secret with git filter-repo; leaves unreachable commits with a FAKE password)"
+        description: "Also run the real use case on GitHub (rewrites branches demo-leaked-secret and demo-leaked-secret-github; leaves unreachable commits with a FAKE password)"
         type: boolean
         default: false
 
@@ -46,10 +46,18 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   github:
-    name: Real GitHub demo
+    name: Real GitHub demo (${{ matrix.style }})
     if: github.event_name == 'workflow_dispatch' && inputs.github_demo
     runs-on: ubuntu-latest
-    concurrency: github-demo   # two runs must not force push the demo branch at the same time
+    strategy:
+      fail-fast: false
+      matrix:
+        # filter-repo : git filter-repo --refs <branch>          -> branch demo-leaked-secret
+        # github-docs : the steps from GitHub's docs              -> branch demo-leaked-secret-github
+        #               (fresh clone, --sensitive-data-removal, changed-refs)
+        style: [filter-repo, github-docs]
+    # two runs must not force push the same demo branch at the same time
+    concurrency: github-demo-${{ matrix.style }}
     permissions:
       contents: write
     steps:
@@ -67,4 +75,5 @@ jobs:
       - name: Run github-demo.sh
         env:
           GH_TOKEN: ${{ github.token }}
+          DEMO_STYLE: ${{ matrix.style }}
         run: ./github-demo.sh

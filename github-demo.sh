@@ -25,7 +25,16 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY=owner/repo}" "${GH_TOKEN:?set GH_TOKEN}"
 
 REPO="$GITHUB_REPOSITORY"
-BRANCH="${DEMO_BRANCH:-demo-leaked-secret}"
+# DEMO_STYLE=filter-repo  : git filter-repo --refs <branch> in the existing checkout
+# DEMO_STYLE=github-docs  : the steps from GitHub's "Removing sensitive data" docs
+#                           (fresh clone, git-filter-repo --sensitive-data-removal, changed-refs)
+STYLE="${DEMO_STYLE:-filter-repo}"
+case "$STYLE" in
+  filter-repo) DEFAULT_BRANCH=demo-leaked-secret ;;
+  github-docs) DEFAULT_BRANCH=demo-leaked-secret-github ;;
+  *) echo "DEMO_STYLE must be filter-repo or github-docs" >&2; exit 2 ;;
+esac
+BRANCH="${DEMO_BRANCH:-$DEFAULT_BRANCH}"
 RUN="${GITHUB_RUN_ID:-local}-$(date +%s)"
 FAKE="DB_PASSWORD=fake-not-a-real-password-$RUN"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -179,20 +188,48 @@ run git log --oneline "$BRANCH" -- config/.env
 run git show "${LEAK_COMMIT:0:7}:config/.env"
 
 # ----------------------------------------------------------------------
-hr "3. Proper fix: git filter-repo removes config/.env from every commit, then force push"
 mapfile -t OLD < <(git rev-list --reverse "$BRANCH")
 mapfile -t MSG < <(git log --reverse --format=%s "$BRANCH")
-say "# --refs limits the rewrite to the demo branch; on a real project you would rewrite everything"
-run git filter-repo --force --refs "$BRANCH" --invert-paths --path config/.env
-if ! git remote get-url origin >/dev/null 2>&1; then
-  say "# filter-repo removed the 'origin' remote to prevent accidental pushes; add it back"
-  run git remote add origin "$ORIGIN_URL"
+if [ "$STYLE" = github-docs ]; then
+  hr "3. Proper fix, following GitHub's docs: fresh clone, git-filter-repo --sensitive-data-removal, force push"
+  say "# https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository"
+  say "# Two deliberate differences from the docs, both to keep this repo's real main untouched:"
+  say "#   - clone only this branch, and add --no-fetch (otherwise --sensitive-data-removal fetches"
+  say "#     every ref of this repo, and rewrites main too: its signed commits all get new SHAs)"
+  say "#   - push only this branch instead of 'git push --force --mirror origin'"
+  say ""
+  say "# docs step: clone the repository"
+  CLEAN=/tmp/acme-api; rm -rf "$CLEAN"
+  gitgh clone --single-branch --branch "$BRANCH" "${DEMO_CLONE_URL:-https://github.com/$REPO}" "$CLEAN"
+  show "cd $CLEAN"; cd "$CLEAN"
+  say "# docs step: run git-filter-repo to clean up the sensitive data"
+  run git-filter-repo --sensitive-data-removal --no-fetch --invert-paths --path config/.env
+  mapfile -t NEW < <(git rev-list --reverse "$BRANCH")
+  say "# docs step: double-check that the file is gone from every commit (no output):"
+  run git log --oneline --all -- config/.env
+  say "# docs step: find out how many pull requests are affected"
+  show "grep -c '^refs/pull/.*/head\$' .git/filter-repo/changed-refs"
+  { grep -c '^refs/pull/.*/head$' .git/filter-repo/changed-refs || true; } | out
+  run cat .git/filter-repo/changed-refs
+  say "# docs step: force push (the docs use --mirror for every ref; here only the demo branch)"
+  say "# a fresh clone has no push credentials; give it the workflow token the way actions/checkout does"
+  show "git config http.https://github.com/.extraheader 'AUTHORIZATION: basic ***'"
+  git config http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
+  run git push --force origin "$BRANCH"
+else
+  hr "3. Proper fix: git filter-repo removes config/.env from every commit, then force push"
+  say "# --refs limits the rewrite to the demo branch; on a real project you would rewrite everything"
+  run git filter-repo --force --refs "$BRANCH" --invert-paths --path config/.env
+  if ! git remote get-url origin >/dev/null 2>&1; then
+    say "# filter-repo removed the 'origin' remote to prevent accidental pushes; add it back"
+    run git remote add origin "$ORIGIN_URL"
+  fi
+  mapfile -t NEW < <(git rev-list --reverse "$BRANCH")
+  say ""
+  say "# no commit touches config/.env any more (no output):"
+  run git log --oneline "$BRANCH" -- config/.env
+  run git push --force origin "$BRANCH"
 fi
-mapfile -t NEW < <(git rev-list --reverse "$BRANCH")
-say ""
-say "# no commit touches config/.env any more (no output):"
-run git log --oneline "$BRANCH" -- config/.env
-run git push --force origin "$BRANCH"
 run git log --oneline "$BRANCH"
 echo
 printf '   %-42s %-9s    %-9s  %s\n' "commit" "old SHA" "new SHA" ""
@@ -326,7 +363,7 @@ fi
 rm -rf "$CLONE" "$BODY"
 
 {
-  echo "## Real GitHub demo: leaked secret removed with git filter-repo"
+  echo "## Real GitHub demo ($STYLE): leaked secret removed with git filter-repo"
   echo
   echo "Fake secret \`$FAKE\` was committed in \`config/.env\` on branch [\`$BRANCH\`]($WEB/commits/$BRANCH),"
   echo "removed from every commit with \`git filter-repo\`, and force pushed. The branch now shows only the new SHAs,"
