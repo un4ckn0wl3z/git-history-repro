@@ -1,5 +1,7 @@
 # repro: deleting commits or running filter-repo and force pushing does not remove data from the server
 
+[![repro](https://github.com/un4ckn0wl3z/git-history-repro/actions/workflows/repro.yml/badge.svg)](https://github.com/un4ckn0wl3z/git-history-repro/actions/workflows/repro.yml)
+
 This repro shows that rewriting history locally and force pushing only moves a branch.
 The original commit and the secret file are still on the server, can still be fetched, and still exist in other people's clones.
 
@@ -26,6 +28,28 @@ pip install git-filter-repo
 The script builds everything in a `work/` directory, which is deleted and recreated on every run.
 It does not touch your Git configuration, because it sets `GIT_CONFIG_GLOBAL=/dev/null`.
 To build somewhere else, pass a path, e.g. `./repro.sh /tmp/repro`.
+
+Every check states the result it expects. If any result differs (for example a future Git version changes its behavior),
+the script prints `UNEXPECTED` and exits with status 1.
+
+## Running it without cloning (GitHub Actions)
+
+The [repro workflow](.github/workflows/repro.yml) runs everything on GitHub, so you can see the results without cloning:
+
+- **Local repro** runs `repro.sh` on every push and pull request. Open the run in the
+  [Actions tab](https://github.com/un4ckn0wl3z/git-history-repro/actions/workflows/repro.yml):
+  the full output is in the job's **Summary**.
+- **Real GitHub demo** runs only when you start it by hand: Actions → **repro** → **Run workflow**, and tick
+  *"Also run the demo against this repo on real GitHub"*. [`github-demo.sh`](github-demo.sh) then, on this repository:
+  1. pushes a commit with a **fake** secret to a temporary branch `leak-demo/<run id>`
+  2. removes it with `git filter-repo` and force pushes
+  3. deletes the branch
+  4. asks GitHub for the commit by SHA through the REST API and with `git fetch <sha>` into an empty repo
+
+  The job fails if GitHub no longer returns the fake secret. The Summary links the commit so you can open it in a browser.
+
+  Each run **intentionally leaves an unreachable commit with a fake secret in this repository**. Only GitHub Support can remove it.
+  If you fork this repo, the demo runs against your fork.
 
 ## What the script does
 

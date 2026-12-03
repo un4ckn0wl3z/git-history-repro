@@ -1,0 +1,69 @@
+name: repro
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      github_demo:
+        description: "Also run the demo against this repo on real GitHub (pushes a FAKE secret to a temporary branch and leaves it as an unreachable commit)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    name: Local repro (bare repo as server)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install git-filter-repo
+        run: pip install git-filter-repo
+
+      - name: Run repro.sh
+        run: |
+          git --version
+          set -o pipefail
+          ./repro.sh 2>&1 | tee repro.log
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## Local repro ($(git --version))"
+            echo
+            echo '```'
+            sed 's/\x1b\[[0-9;]*m//g' repro.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  github:
+    name: Real GitHub demo
+    if: github.event_name == 'workflow_dispatch' && inputs.github_demo
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install git-filter-repo
+        run: pip install git-filter-repo
+
+      - name: Run github-demo.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./github-demo.sh

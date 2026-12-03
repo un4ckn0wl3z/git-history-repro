@@ -23,24 +23,36 @@ URL="file://$WORK/server.git"   # file:// forces the real wire protocol (upload-
 
 hr()    { printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 say()   { printf '   %s\n' "$*"; }
-# check <repo> <object> <label>: report whether the object still exists in that repo
-check() {
-  if git -C "$1" cat-file -e "$2" 2>/dev/null; then
-    printf '   \033[1;31m[PRESENT]\033[0m %s\n' "$3"
-  else
-    printf '   \033[1;32m[GONE]\033[0m %s\n' "$3"
+# Every check states the result this repro expects. A mismatch is reported and makes
+# the script exit non-zero, so CI fails if Git ever behaves differently.
+CHECKS=0; MISMATCHES=0
+expect() {  # expect <expected> <actual>
+  CHECKS=$((CHECKS + 1))
+  if [ "$1" != "$2" ]; then
+    MISMATCHES=$((MISMATCHES + 1))
+    printf '   \033[1;33m^ UNEXPECTED: expected %s\033[0m\n' "$1"
   fi
 }
-# can_fetch <sha> [protocol]: an "outsider" who never cloned tries to fetch the commit by SHA
+# check <repo> <object> <PRESENT|GONE> <label>: does the object still exist in that repo?
+check() {
+  local got=GONE color=32
+  if git -C "$1" cat-file -e "$2" 2>/dev/null; then got=PRESENT color=31; fi
+  printf '   \033[1;%sm[%s]\033[0m %s\n' "$color" "$got" "$4"
+  expect "$3" "$got"
+}
+# can_fetch <sha-or-ref> <protocol> <FETCHED|REFUSED>: an "outsider" who never cloned
+# tries to fetch it directly from the server
 can_fetch() {
-  local proto="${2:-2}"
+  local what="$1" proto="$2" got=REFUSED
   rm -rf outsider; git init -q outsider
-  if git -C outsider -c protocol.version="$proto" fetch -q "$URL" "$1" 2>/dev/null; then
-    printf '   \033[1;31m[FETCHED]\033[0m protocol v%s: outsider fetched %s by SHA, got: %s\n' \
-      "$proto" "${1:0:7}" "$(git -C outsider show FETCH_HEAD:secret.txt 2>/dev/null || echo '-')"
+  if git -C outsider -c protocol.version="$proto" fetch -q "$URL" "$what" 2>/dev/null; then got=FETCHED; fi
+  if [ "$got" = FETCHED ]; then
+    printf '   \033[1;31m[FETCHED]\033[0m protocol v%s: outsider fetched %s, got: %s\n' \
+      "$proto" "$what" "$(git -C outsider show FETCH_HEAD:secret.txt 2>/dev/null || echo '-')"
   else
-    printf '   \033[1;32m[REFUSED]\033[0m protocol v%s: outsider could not fetch %s by SHA\n' "$proto" "${1:0:7}"
+    printf '   \033[1;32m[REFUSED]\033[0m protocol v%s: outsider could not fetch %s\n' "$proto" "$what"
   fi
+  expect "$3" "$got"
 }
 
 # ======================================================================
@@ -78,12 +90,14 @@ git push -q --force origin main
 cd ..
 say "main on the server now:"
 git -C server.git log --oneline main | sed 's/^/     /'
-say "secret.txt in main: $(git -C server.git cat-file -e main:secret.txt 2>/dev/null && echo yes || echo no)"
+IN_MAIN=$(git -C server.git cat-file -e main:secret.txt 2>/dev/null && echo yes || echo no)
+say "secret.txt in main: $IN_MAIN"
+expect no "$IN_MAIN"
 echo
-check server.git "$SECRET_COMMIT" "secret commit on the server"
-check server.git "$SECRET_BLOB"   "secret.txt blob on the server"
+check server.git "$SECRET_COMMIT" PRESENT "secret commit on the server"
+check server.git "$SECRET_BLOB"   PRESENT "secret.txt blob on the server"
 say "content read from the server by SHA: $(git -C server.git cat-file -p "$SECRET_BLOB")"
-check bob "$SECRET_COMMIT" "secret commit in Bob's clone"
+check bob "$SECRET_COMMIT" PRESENT "secret commit in Bob's clone"
 
 # ======================================================================
 hr "2. Method 2: git filter-repo removes secret.txt from every commit, then force push"
@@ -98,32 +112,32 @@ git push -q --force origin main
 cd ..
 say "main after filter-repo:"
 git -C server.git log --oneline main | sed 's/^/     /'
-say "commits in main that still contain secret.txt: $(git -C server.git log --oneline main -- secret.txt | wc -l | tr -d ' ')"
+IN_HISTORY=$(git -C server.git log --oneline main -- secret.txt | wc -l | tr -d ' ')
+say "commits in main that still contain secret.txt: $IN_HISTORY"
+expect 0 "$IN_HISTORY"
 echo
-check server.git "$SECRET_COMMIT" "original secret commit on the server"
-check server.git "$SECRET_BLOB"   "secret.txt blob on the server"
+check server.git "$SECRET_COMMIT" PRESENT "original secret commit on the server"
+check server.git "$SECRET_BLOB"   PRESENT "secret.txt blob on the server"
 say "refs/pull/1/head still points at: $(git -C server.git rev-parse --short refs/pull/1/head)  (= the secret commit)"
 
 # ======================================================================
 hr "3. Can an outsider who never cloned fetch the secret commit?"
 say "3a) Through the PR ref that is still there:"
-rm -rf outsider; git init -q outsider
-git -C outsider fetch -q "$URL" refs/pull/1/head
-say "   fetched refs/pull/1/head -> secret.txt = $(git -C outsider show FETCH_HEAD:secret.txt)"
+can_fetch refs/pull/1/head 2 FETCHED
 
 say "3b) Delete the PR ref so nothing points at the secret commit (dangling), then fetch by SHA:"
 git -C server.git update-ref -d refs/pull/1/head
 say "   (plain Git server, all defaults, uploadpack.allowAnySHA1InWant NOT enabled)"
-can_fetch "$SECRET_COMMIT" 0   # old protocol: wants must be advertised refs
-can_fetch "$SECRET_COMMIT" 2   # protocol v2 (default since Git 2.26)
+can_fetch "$SECRET_COMMIT" 0 REFUSED   # old protocol: wants must be advertised refs
+can_fetch "$SECRET_COMMIT" 2 FETCHED   # protocol v2 (default since Git 2.26)
 say "   => with today's default protocol v2, knowing the SHA is enough to fetch any object not yet gc'd"
 
 # ======================================================================
 hr "4. Does a normal gc on the server remove it?"
 git -C server.git gc -q
-check server.git "$SECRET_BLOB" "after plain 'git gc' (unreachable objects are kept 2 more weeks, gc.pruneExpire)"
+check server.git "$SECRET_BLOB" PRESENT "after plain 'git gc' (unreachable objects are kept 2 more weeks, gc.pruneExpire)"
 git -C server.git gc -q --prune=now
-check server.git "$SECRET_BLOB" "after 'git gc --prune=now' (the server's reflog still references it)"
+check server.git "$SECRET_BLOB" PRESENT "after 'git gc --prune=now' (the server's reflog still references it)"
 say "the server's reflog for main still remembers the secret commit:"
 git -C server.git reflog show main | grep -F "${SECRET_COMMIT:0:7}" | sed 's/^/     /' || true
 
@@ -132,12 +146,12 @@ hr "5. The only real removal: expire the reflog + gc --prune=now on the server"
 say "(on a real host this is what GitHub/Bitbucket Support does, or GitLab 'Remove blobs')"
 git -C server.git reflog expire --expire=now --all
 git -C server.git gc -q --prune=now
-check server.git "$SECRET_COMMIT" "secret commit on the server"
-check server.git "$SECRET_BLOB"   "secret.txt blob on the server"
-can_fetch "$SECRET_COMMIT" 2
+check server.git "$SECRET_COMMIT" GONE "secret commit on the server"
+check server.git "$SECRET_BLOB"   GONE "secret.txt blob on the server"
+can_fetch "$SECRET_COMMIT" 2 REFUSED
 echo
-check bob   "$SECRET_BLOB" "but in Bob's clone (nobody can clean that up)"
-check alice "$SECRET_BLOB" "and in Alice's own original repo (local reflog)"
+check bob   "$SECRET_BLOB" PRESENT "but in Bob's clone (nobody can clean that up)"
+check alice "$SECRET_BLOB" PRESENT "and in Alice's own original repo (local reflog)"
 say "Bob can still read: $(git -C bob show "$SECRET_COMMIT":secret.txt)"
 
 hr "Summary"
@@ -148,3 +162,11 @@ cat <<'EOF'
    - plain git gc removes nothing (grace period + reflog); the server must expire reflog + gc --prune=now
    - clones/forks/mirrors others already pulled can never be cleaned  =>  always rotate the secret first
 EOF
+
+hr "Result"
+if [ "$MISMATCHES" -eq 0 ]; then
+  say "all $CHECKS checks matched the expected results"
+else
+  say "$MISMATCHES of $CHECKS checks did NOT match the expected results (see UNEXPECTED above)"
+  exit 1
+fi
