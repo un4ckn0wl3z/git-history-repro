@@ -1,0 +1,30 @@
+#!/usr/bin/env sh
+# Block a push if any commit being pushed contains a secret.
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-push: gitleaks not found, install it: https://github.com/gitleaks/gitleaks#installing" >&2
+  exit 1
+fi
+
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # deleting a remote branch: nothing to scan
+  [ "$local_sha" = "$zero" ] && continue
+
+  if [ "$remote_sha" = "$zero" ]; then
+    # new branch: scan commits that are not on any remote branch yet
+    range="$local_sha --not --remotes"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+
+  if ! gitleaks git --redact --no-banner -v --log-opts="$range" .; then
+    echo "" >&2
+    echo "pre-push: gitleaks found a secret in $local_ref -> $remote_ref. Push cancelled." >&2
+    echo "Remove it from the commit (git commit --amend / git rebase -i), then push again." >&2
+    exit 1
+  fi
+done
+
+exit 0

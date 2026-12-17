@@ -1,0 +1,78 @@
+# =============================================================================
+# .gitleaks.toml : credentials that must never be pushed
+#
+#   API_KEY / API_KEY_*            16-64 letters/digits or 32 hex
+#   API_SECRET / SECRET_ID         base64 / hex
+#   *SUBSCRIPTION_KEY*             32 hex (Azure APIM)
+#   App Insights connection string InstrumentationKey=<uuid>;...
+#   LaunchDarkly key               sdk-<uuid> / mob-<uuid> / api-<uuid>
+#
+# Rules match the variable name + the shape of the value, so a new value
+# is still caught. Works in YAML, .env, JSON, shell (KEY: "v", KEY=v, "KEY": "v").
+#
+# Plus gitleaks' built-in rules for well-known providers
+# (AWS, Azure, GCP, GitHub/GitLab, Slack, Stripe, private keys, JWT, ...)
+# =============================================================================
+
+title = "must-not-push credentials"
+
+[extend]
+useDefault = true
+# launchdarkly-key below covers this more precisely; avoid duplicate findings
+disabledRules = ["launchdarkly-access-token"]
+
+# API_KEY, API_KEY_INDIVIDUAL, MY_API_KEY, apiKey ...
+[[rules]]
+id = "api-key"
+description = "API key"
+regex = '''(?i)[\w.-]*api[_-]?key[\w.-]*['"]?\s*(?::=|=>|[:=])\s*['"\x60]?([A-Za-z0-9]{16,64})(?:['"\x60\s;,]|$)'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["apikey", "api_key", "api-key"]
+
+# API_SECRET, SECRET_ID, CLIENT_SECRET ...
+[[rules]]
+id = "api-secret"
+description = "API secret / secret ID"
+regex = '''(?i)[\w.-]*secret[\w.-]*['"]?\s*(?::=|=>|[:=])\s*['"\x60]?([A-Za-z0-9+/_-]{16,256}={0,2})(?:['"\x60\s;,]|$)'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["secret"]
+
+# IPMS_SUBSCRIPTION_KEY_ENV, OCP_APIM_SUBSCRIPTION_KEY ...
+[[rules]]
+id = "azure-subscription-key"
+description = "Azure APIM subscription key"
+regex = '''(?i)[\w.-]*subscription[_-]?key[\w.-]*['"]?\s*(?::=|=>|[:=])\s*['"\x60]?([0-9a-f]{32})(?:['"\x60\s;,]|$)'''
+secretGroup = 1
+keywords = ["subscription"]
+
+# InstrumentationKey=<uuid>;IngestionEndpoint=...  (any variable name)
+[[rules]]
+id = "azure-app-insights-connection-string"
+description = "Azure Application Insights connection string"
+regex = '''(?i)\bInstrumentationKey\s*=\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'''
+secretGroup = 1
+keywords = ["instrumentationkey"]
+
+# sdk-<uuid> (server SDK), mob-<uuid> (mobile), api-<uuid> (API token)  (any variable name)
+[[rules]]
+id = "launchdarkly-key"
+description = "LaunchDarkly key"
+regex = '''(?i)\b((?:sdk|mob|api)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+secretGroup = 1
+keywords = ["sdk-", "mob-", "api-"]
+
+
+# Placeholders and references are not secrets
+[allowlist]
+description = "Placeholders and references"
+regexTarget = "secret"
+regexes = [
+  '''^[0-]+$''',                     # 0000... / all-zero UUID
+  '''^[xX*]+$''',                    # xxxx / ****
+  '''^(?i).*(?:example|sample|dummy|placeholder|changeme|your).*$''',
+]
+paths = [
+  '''(?:^|/)\.gitleaks\.toml$''',
+]
